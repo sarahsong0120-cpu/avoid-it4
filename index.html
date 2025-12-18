@@ -1,0 +1,248 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>동물 친구들의 모험 - FINAL</title>
+    <style>
+        body { margin: 0; overflow: hidden; font-family: 'Arial', sans-serif; background: #000; touch-action: none; }
+        canvas { display: block; background: #87CEEB; }
+        
+        /* UI 레이어 */
+        #ui-layer { position: absolute; inset: 0; display: flex; justify-content: center; align-items: center; z-index: 1000; background: rgba(0,0,0,0.7); }
+        .setup-card { background: white; padding: 25px; border-radius: 20px; text-align: center; width: 300px; box-shadow: 0 10px 30px rgba(0,0,0,0.5); }
+        
+        input { width: 80%; padding: 10px; margin: 10px 0; border: 2px solid #ddd; border-radius: 8px; font-size: 16px; }
+        .char-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin: 15px 0; }
+        .char-item { padding: 10px; border: 2px solid #eee; border-radius: 10px; cursor: pointer; font-size: 24px; transition: 0.2s; }
+        .char-item.active { border-color: #ff9f43; background: #fff4e6; transform: scale(1.1); }
+        
+        button#start-btn { background: #ff9f43; color: white; border: none; padding: 12px 30px; border-radius: 25px; font-size: 18px; font-weight: bold; cursor: pointer; }
+
+        /* HUD */
+        #hud { position: absolute; top: 0; width: 100%; padding: 15px; box-sizing: border-box; display: none; color: white; text-shadow: 2px 2px 4px #000; z-index: 500; pointer-events: none; }
+        #final-msg { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); font-size: 40px; font-weight: bold; color: gold; display: none; z-index: 1100; text-shadow: 2px 2px 10px #000; }
+    </style>
+</head>
+<body>
+
+    <div id="ui-layer">
+        <div class="setup-card">
+            <h2 style="margin:0">캐릭터 선택</h2>
+            <input type="text" id="name-input" placeholder="이름 입력" maxlength="6">
+            <div class="char-grid">
+                <div class="char-item active" onclick="selectChar(this, '🐶')">🐶</div>
+                <div class="char-item" onclick="selectChar(this, '🐱')">🐱</div>
+                <div class="char-item" onclick="selectChar(this, '🦒')">🦒</div>
+                <div class="char-item" onclick="selectChar(this, '🐻‍❄️')">🐻‍❄️</div>
+                <div class="char-item" onclick="selectChar(this, '🐆')">🐆</div>
+                <div class="char-item" onclick="selectChar(this, '🐜')">🐜</div>
+            </div>
+            <button id="start-btn" onclick="startGame()">GAME START</button>
+        </div>
+    </div>
+
+    <div id="hud">
+        <div style="float: left;" id="hud-name"></div>
+        <div style="float: right; text-align: right;">
+            <div id="hud-lives">❤️❤️❤️❤️</div>
+            <div id="hud-score">점수: 0</div>
+        </div>
+    </div>
+
+    <div id="final-msg">🎊 미션 완료! 🎊</div>
+    <canvas id="gameCanvas"></canvas>
+
+<script>
+    const canvas = document.getElementById('gameCanvas');
+    const ctx = canvas.getContext('2d');
+
+    // 게임 상태
+    let isRunning = false;
+    let name = "";
+    let selectedChar = "🐶";
+    let score = 0;
+    let lives = 4;
+    let frame = 0;
+    const missionTime = 60 * 60; // 1분
+
+    // 게임 객체
+    const player = { x: 50, y: 0, w: 50, h: 50, dy: 0, jump: -15, gravity: 0.8, grounded: false, anim: 0 };
+    let obstacles = [];
+    let coins = [];
+    let clouds = [];
+    let stars = [];
+    let portal = null;
+
+    function init() {
+        canvas.width = window.innerWidth;
+        canvas.height = window.innerHeight;
+        player.y = canvas.height - 130;
+        for(let i=0; i<5; i++) clouds.push({x: Math.random()*canvas.width, y: Math.random()*200+50, s: Math.random()*0.5+0.2});
+        for(let i=0; i<40; i++) stars.push({x: Math.random()*canvas.width, y: Math.random()*canvas.height/2, r: Math.random()*1.2});
+    }
+
+    function selectChar(el, char) {
+        document.querySelectorAll('.char-item').forEach(i => i.classList.remove('active'));
+        el.classList.add('active');
+        selectedChar = char;
+    }
+
+    function startGame() {
+        name = document.getElementById('name-input').value || "용사";
+        document.getElementById('hud-name').innerText = name;
+        document.getElementById('ui-layer').style.display = 'none';
+        document.getElementById('hud').style.display = 'block';
+        isRunning = true;
+        animate();
+    }
+
+    // 터치/클릭 점프
+    const handleJump = (e) => { if(e) e.preventDefault(); if(player.grounded) player.dy = player.jump; };
+    window.addEventListener('mousedown', handleJump);
+    window.addEventListener('touchstart', handleJump, {passive: false});
+
+    function update() {
+        frame++;
+        const sec = frame / 60;
+
+        // 플레이어 물리 및 달리기 애니메이션
+        player.dy += player.gravity;
+        player.y += player.dy;
+        if(player.y > canvas.height - 130) {
+            player.y = canvas.height - 130;
+            player.dy = 0;
+            player.grounded = true;
+            player.anim += 0.2; // 뛰는 속도
+        } else {
+            player.grounded = false;
+        }
+
+        // 장애물(늑대) 스폰 (3단계 크기)
+        if(frame % 100 === 0 && sec < 55) {
+            const lv = Math.floor(Math.random()*3)+1;
+            obstacles.push({x: canvas.width, y: canvas.height-85-(lv*20), w: lv*25, h: lv*25, lv: lv});
+        }
+
+        // 코인 스폰 (3단계 크기/점수)
+        if(frame % 85 === 0 && sec < 55) {
+            const lv = Math.floor(Math.random()*3)+1;
+            const pts = [11, 30, 100][lv-1];
+            coins.push({x: canvas.width, y: canvas.height-180-Math.random()*150, r: lv*10+5, pts: pts});
+        }
+
+        // 장애물 이동 및 충돌
+        obstacles.forEach((obs, i) => {
+            obs.x -= 6;
+            if(player.x < obs.x + obs.w && player.x + 40 > obs.x && player.y < obs.y + obs.h && player.y + 40 > obs.y) {
+                lives--;
+                obstacles.splice(i, 1);
+                if(lives <= 0) { alert("게임 오버!"); location.reload(); }
+            }
+            if(obs.x + obs.w < 0) obstacles.splice(i, 1);
+        });
+
+        // 코인 이동 및 획득
+        coins.forEach((c, i) => {
+            c.x -= 5;
+            const dist = Math.hypot((player.x+25)-c.x, (player.y+25)-c.y);
+            if(dist < c.r + 25) {
+                score += c.pts;
+                coins.splice(i, 1);
+            }
+        });
+
+        // 포탈 등장 (1분)
+        if(frame === missionTime) portal = { x: canvas.width, y: canvas.height - 200 };
+        if(portal) {
+            portal.x -= 4;
+            if(player.x < portal.x + 50 && player.x + 50 > portal.x) {
+                isRunning = false;
+                document.getElementById('final-msg').style.display = 'block';
+            }
+        }
+    }
+
+    function draw() {
+        const sec = frame / 60;
+        // 배경색 결정 (낮 -> 노을 -> 밤)
+        let bg = "#87CEEB";
+        if(sec > 20 && sec <= 50) bg = "#FF7F50";
+        else if(sec > 50) bg = "#1a1a2e";
+        ctx.fillStyle = bg;
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+        // 환경 요소
+        if(sec <= 50) { // 해와 무지개
+            ctx.fillStyle = "#f1c40f";
+            ctx.beginPath(); ctx.arc(80, 80, 30, 0, Math.PI*2); ctx.fill();
+            ctx.globalAlpha = 0.2;
+            for(let i=0; i<7; i++) {
+                ctx.strokeStyle = ["red","orange","yellow","green","blue","indigo","violet"][i];
+                ctx.lineWidth = 3;
+                ctx.beginPath(); ctx.arc(canvas.width/2, canvas.height, 250+(i*4), Math.PI, 0); ctx.stroke();
+            }
+            ctx.globalAlpha = 1.0;
+        } else { // 달과 별
+            ctx.fillStyle = "#f1c40f";
+            ctx.beginPath(); ctx.arc(80, 80, 25, 0, Math.PI*2); ctx.fill();
+            ctx.fillStyle = bg;
+            ctx.beginPath(); ctx.arc(95, 80, 25, 0, Math.PI*2); ctx.fill();
+            ctx.fillStyle = "white";
+            stars.forEach(s => { ctx.beginPath(); ctx.arc(s.x, s.y, s.r, 0, Math.PI*2); ctx.fill(); });
+        }
+
+        // 구름
+        ctx.fillStyle = "rgba(255,255,255,0.7)";
+        clouds.forEach(c => {
+            c.x -= c.s;
+            if(c.x < -100) c.x = canvas.width;
+            ctx.beginPath(); ctx.arc(c.x, c.y, 15, 0, Math.PI*2); ctx.arc(c.x+20, c.y-10, 20, 0, Math.PI*2); ctx.arc(c.x+40, c.y, 15, 0, Math.PI*2); ctx.fill();
+        });
+
+        // 땅
+        ctx.fillStyle = "#2e7d32";
+        ctx.fillRect(0, canvas.height - 85, canvas.width, 85);
+        ctx.fillStyle = "#3e2723";
+        ctx.fillRect(0, canvas.height - 70, canvas.width, 70);
+
+        // 장애물(늑대)
+        obstacles.forEach(obs => {
+            ctx.font = `${obs.h*1.5}px serif`;
+            ctx.fillText("🐺", obs.x, obs.y + obs.h);
+        });
+
+        // 코인
+        coins.forEach(c => {
+            ctx.font = `${c.r*2.5}px serif`;
+            ctx.fillText("💰", c.x - c.r, c.y + c.r);
+        });
+
+        // 포탈
+        if(portal) {
+            ctx.font = "80px serif";
+            ctx.fillText("🌀", portal.x, portal.y + 50);
+        }
+
+        // 플레이어 (달리기 애니메이션: 상하 들썩임)
+        const bounce = player.grounded ? Math.abs(Math.sin(player.anim)) * 12 : 0;
+        ctx.font = "55px serif";
+        ctx.fillText(selectedChar, player.x, player.y + 45 - bounce);
+
+        // UI 업데이트
+        document.getElementById('hud-score').innerText = "점수: " + score;
+        document.getElementById('hud-lives').innerText = "❤️".repeat(lives);
+    }
+
+    function animate() {
+        if(!isRunning) return;
+        update();
+        draw();
+        requestAnimationFrame(animate);
+    }
+
+    init();
+    window.addEventListener('resize', init);
+</script>
+</body>
+</html>
